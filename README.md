@@ -1,10 +1,12 @@
 # React + Vite
 
-## Product database
+## Store and admin setup
 
-Set `MONGODB_URI` if MongoDB is not available at `mongodb://localhost:27017/Kopi_Ko`. Seed the product collection with `npm run db:seed`.
+Copy `.env.example` to `.env` and set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a unique random `SESSION_SECRET` of at least 32 characters. Keep `.env` private; it is ignored by Git. Set `MONGODB_URI` if MongoDB is not available at `mongodb://localhost:27017/Kopi_Ko`.
 
-Run the API and frontend in separate terminals with `npm run server` and `npm run dev`. The frontend proxies `/api` requests to the API, which serves products from `GET /api/products`.
+Run the API and frontend in separate terminals with `npm run server` and `npm run dev`. Open `/admin/login` to sign in; the dashboard at `/admin` manages orders, products, journal articles, and team members. Public storefront reads and customer order placement remain available without admin sign-in, while all content mutations and admin order operations require a valid admin session.
+
+Seed the catalog and public content with `npm run db:seed`. Orders are stored in the `orders` MongoDB collection, created automatically when the first order is submitted. The API looks up current product prices when saving an order. Admin accounts are configured through environment variables, so no database migration is required.
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
