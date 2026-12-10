@@ -16,6 +16,8 @@ function ShopShowcase() {
   const [checkoutDetails, setCheckoutDetails] = useState(null)
   const [checkoutError, setCheckoutError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [orders, setOrders] = useState([])
+  const [cartError, setCartError] = useState('')
 
   const visibleProducts = useMemo(() => products.filter((product) => {
     const matchesCategory = category === 'All' || product.category === category
@@ -25,6 +27,41 @@ function ShopShowcase() {
   const cartItems = Object.entries(cart)
   const itemCount = cartItems.reduce((sum, [, item]) => sum + item.quantity, 0)
   const total = cartItems.reduce((sum, [, item]) => sum + item.price * item.quantity, 0)
+
+  useEffect(() => {
+    if (loading || error) return undefined
+    const controller = new AbortController()
+
+    async function loadCustomerData() {
+      try {
+        const cartResponse = await fetch('/api/cart', { signal: controller.signal })
+        const cartData = await cartResponse.json()
+        if (!cartResponse.ok) throw new Error(cartData?.message || 'Unable to load your cart.')
+
+        const nextCart = {}
+        for (const item of cartData.items ?? []) {
+          const product = products.find((candidate) => candidate.slug === item.slug)
+          const size = product?.sizes.find((candidate) => candidate.label === item.size)
+          if (product && size) {
+            nextCart[`${item.slug}-${item.size}`] = { product, size: item.size, price: size.price, quantity: item.quantity }
+          }
+        }
+        setCart(nextCart)
+
+        const ordersResponse = await fetch('/api/orders/mine', { signal: controller.signal })
+        const ordersData = await ordersResponse.json()
+        if (!ordersResponse.ok) throw new Error(ordersData?.message || 'Unable to load your orders.')
+        setOrders(Array.isArray(ordersData) ? ordersData : [])
+      } catch (loadError) {
+        if (loadError.name !== 'AbortError') {
+          setCartError(loadError instanceof Error ? loadError.message : 'Unable to load your cart.')
+        }
+      }
+    }
+
+    loadCustomerData()
+    return () => controller.abort()
+  }, [products, loading, error])
 
   useEffect(() => {
     if (!checkoutOpen) return undefined
@@ -44,38 +81,43 @@ function ShopShowcase() {
     }))
   }
 
+  async function mutateCart(action, item, quantity = 0) {
+    setCartError('')
+    try {
+      const response = await fetch('/api/cart', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, slug: item.product.slug, size: item.size, quantity }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data?.message || 'Unable to update your cart.')
+
+      const nextCart = {}
+      for (const cartItem of data.items ?? []) {
+        const product = products.find((candidate) => candidate.slug === cartItem.slug)
+        const size = product?.sizes.find((candidate) => candidate.label === cartItem.size)
+        if (product && size) {
+          nextCart[`${cartItem.slug}-${cartItem.size}`] = { product, size: cartItem.size, price: size.price, quantity: cartItem.quantity }
+        }
+      }
+      setCart(nextCart)
+    } catch (updateError) {
+      setCartError(updateError instanceof Error ? updateError.message : 'Unable to update your cart.')
+    }
+  }
+
   function addToCart(product, size) {
-    const key = `${product.slug}-${size.label}`
-    const amount = quantities[product.slug] || 1
-    setCart((current) => ({
-      ...current,
-      [key]: {
-        product,
-        size: size.label,
-        price: size.price,
-        quantity: (current[key]?.quantity || 0) + amount,
-      },
-    }))
+    mutateCart('add', { product, size: size.label }, quantities[product.slug] || 1)
   }
 
   function changeCartQuantity(key, amount) {
-    setCart((current) => {
-      const nextQuantity = current[key].quantity + amount
-      if (nextQuantity <= 0) {
-        const nextCart = { ...current }
-        delete nextCart[key]
-        return nextCart
-      }
-      return { ...current, [key]: { ...current[key], quantity: nextQuantity } }
-    })
+    const item = cart[key]
+    const nextQuantity = item.quantity + amount
+    mutateCart(nextQuantity <= 0 ? 'remove' : 'set', item, nextQuantity)
   }
 
   function removeCartItem(key) {
-    setCart((current) => {
-      const nextCart = { ...current }
-      delete nextCart[key]
-      return nextCart
-    })
+    mutateCart('remove', cart[key])
   }
 
   async function saveCheckoutDetails(event) {
@@ -96,11 +138,6 @@ function ShopShowcase() {
           },
           fulfillment: formData.get('fulfillment'),
           address: formData.get('address') || '',
-          items: cartItems.map(([, item]) => ({
-            slug: item.product.slug,
-            size: item.size,
-            quantity: item.quantity,
-          })),
         }),
       })
       const order = await response.json().catch(() => null)
@@ -114,6 +151,7 @@ function ShopShowcase() {
 
       setCheckoutDetails(order)
       setCart({})
+      setOrders((current) => [order, ...current])
     } catch (error) {
       setCheckoutError(error instanceof Error ? error.message : 'Unable to submit your order.')
     } finally {
@@ -223,6 +261,7 @@ function ShopShowcase() {
               <h2 className="text-lg font-bold text-[#392316]">Cart summary</h2>
               <span className="rounded-full bg-[#f4ece2] px-2.5 py-1 text-xs font-semibold text-[#694329]">{itemCount}</span>
             </div>
+            {cartError && <p role="alert" className="mt-3 text-sm text-red-700">{cartError}</p>}
             {cartItems.length > 0 ? (
               <>
                 <ul className="mt-4 divide-y divide-[#eee5db]">
@@ -271,6 +310,24 @@ function ShopShowcase() {
             >
               Checkout
             </button>
+            <section className="mt-7 border-t border-[#eee5db] pt-5" aria-labelledby="your-orders-title">
+              <h3 id="your-orders-title" className="text-sm font-bold text-[#392316]">Your orders</h3>
+              {orders.length > 0 ? (
+                <ul className="mt-3 divide-y divide-[#eee5db]">
+                  {orders.map((order) => (
+                    <li key={order._id} className="py-3 text-xs">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-semibold text-[#392316]">#{order._id.slice(-6).toUpperCase()}</span>
+                        <span className="capitalize text-[#694329]">{order.status}</span>
+                      </div>
+                      <p className="mt-1 text-[#77685c]">{new Date(order.createdAt).toLocaleDateString()} · {money(order.total)}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs leading-5 text-[#77685c]">Your submitted orders will appear here.</p>
+              )}
+            </section>
           </aside>
         </div>
       </div>

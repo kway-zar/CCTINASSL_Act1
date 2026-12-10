@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
 const orderSchema = new mongoose.Schema({
+  sessionId: { type: String, index: true, select: false },
   customer: {
     _id: false,
     name: { type: String, required: true, trim: true, maxlength: 120 },
@@ -20,7 +21,15 @@ const orderSchema = new mongoose.Schema({
   }],
   total: { type: Number, required: true, min: 0 },
   status: { type: String, enum: ['pending', 'confirmed', 'completed', 'cancelled'], default: 'pending' },
-}, { timestamps: true });
+}, {
+  timestamps: true,
+  toJSON: {
+    transform(_document, order) {
+      delete order.sessionId;
+      return order;
+    },
+  },
+});
 
 const Order = mongoose.models.Order || mongoose.model('Order', orderSchema, 'orders');
 

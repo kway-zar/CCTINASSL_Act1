@@ -26,6 +26,7 @@ const resourceConfig = {
       { name: 'id', label: 'Article ID', required: true },
       { name: 'category', label: 'Category', required: true },
       { name: 'excerpt', label: 'Excerpt', type: 'textarea', required: true },
+      { name: 'image', label: 'Image URL', type: 'url' },
       { name: 'author', label: 'Author', required: true },
       { name: 'date', label: 'Display date', required: true },
       { name: 'readTime', label: 'Read time', required: true },
@@ -77,6 +78,12 @@ function AdminDashboardPage() {
   const [editing, setEditing] = useState(null)
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState('')
+  const [refreshError, setRefreshError] = useState('')
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(null)
+  const [orderStatusFilter, setOrderStatusFilter] = useState('all')
+  const [fulfillmentFilter, setFulfillmentFilter] = useState('all')
+  const [orderStartDate, setOrderStartDate] = useState('')
+  const [orderEndDate, setOrderEndDate] = useState('')
 
   async function apiRequest(url, options = {}) {
     const response = await fetch(url, { credentials: 'same-origin', ...options })
@@ -90,30 +97,71 @@ function AdminDashboardPage() {
   }
 
   useEffect(() => {
+    let active = true
+    let authenticated = false
+    let refreshing = false
+
+    async function loadRecords() {
+      const [products, blogs, team, orders] = await Promise.all([
+        apiRequest('/api/products'), apiRequest('/api/blogs'), apiRequest('/api/team'), apiRequest('/api/orders'),
+      ])
+      if (!active) return
+      setData({ products, blogs, team, orders })
+      setLastRefreshedAt(new Date())
+    }
+
     async function loadDashboard() {
       try {
         const currentAdmin = await apiRequest('/api/auth/me')
+        if (!active) return
+        authenticated = true
         setAdmin(currentAdmin)
-        const [products, blogs, team, orders] = await Promise.all([
-          apiRequest('/api/products'), apiRequest('/api/blogs'), apiRequest('/api/team'), apiRequest('/api/orders'),
-        ])
-        setData({ products, blogs, team, orders })
+        await loadRecords()
       } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : 'Unable to load dashboard data.')
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load dashboard data.')
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
 
     loadDashboard()
+    const intervalId = window.setInterval(async () => {
+      if (!active || !authenticated || refreshing) return
+      refreshing = true
+      try {
+        await loadRecords()
+        if (active) {
+          setRefreshError('')
+          setError('')
+        }
+      } catch (refreshFailure) {
+        if (active) setRefreshError(refreshFailure instanceof Error ? refreshFailure.message : 'Unable to refresh dashboard data.')
+      } finally {
+        refreshing = false
+      }
+    }, 5000)
+
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+    }
   }, [])
 
   const filteredItems = useMemo(() => {
     const items = data[activeSection] || []
     const normalizedQuery = query.trim().toLowerCase()
-    if (!normalizedQuery) return items
-    return items.filter((item) => JSON.stringify(item).toLowerCase().includes(normalizedQuery))
-  }, [activeSection, data, query])
+    return items.filter((item) => {
+      if (normalizedQuery && !JSON.stringify(item).toLowerCase().includes(normalizedQuery)) return false
+      if (activeSection !== 'orders') return true
+      if (orderStatusFilter !== 'all' && item.status !== orderStatusFilter) return false
+      if (fulfillmentFilter !== 'all' && item.fulfillment !== fulfillmentFilter) return false
+
+      const orderDate = new Date(item.createdAt)
+      if (orderStartDate && orderDate < new Date(`${orderStartDate}T00:00:00`)) return false
+      if (orderEndDate && orderDate > new Date(`${orderEndDate}T23:59:59.999`)) return false
+      return true
+    })
+  }, [activeSection, data, fulfillmentFilter, orderEndDate, orderStartDate, orderStatusFilter, query])
 
   async function handleLogout() {
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {})
@@ -211,8 +259,11 @@ function AdminDashboardPage() {
             {activeSection !== 'overview' && activeSection !== 'orders' && <button type="button" onClick={() => { setError(''); setEditing({ resource: activeSection, item: null }) }} className="rounded-md bg-[#392619] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#563a25]">＋ Add {resourceConfig[activeSection].singular}</button>}
           </div>
 
-          {error && <p role="alert" className="mb-5 rounded-md border border-[#dfb8ad] bg-[#fff1ed] px-4 py-3 text-sm text-[#8e3828]">{error}</p>}
+          {(error || refreshError) && <p role="alert" className="mb-5 rounded-md border border-[#dfb8ad] bg-[#fff1ed] px-4 py-3 text-sm text-[#8e3828]">{error || refreshError}</p>}
           {notice && <p role="status" className="mb-5 rounded-md border border-[#c9d7c2] bg-[#f0f6ed] px-4 py-3 text-sm text-[#42613b]">{notice}</p>}
+          <p className="mb-4 text-[11px] text-[#81766b]">
+            Refreshes every 5 seconds{lastRefreshedAt ? ` · Updated ${lastRefreshedAt.toLocaleTimeString()}` : ''}
+          </p>
 
           {activeSection === 'overview' ? (
             <>
@@ -233,8 +284,32 @@ function AdminDashboardPage() {
             </>
           ) : activeSection === 'orders' ? (
             <section className="border-y border-[#e1dbd2] bg-white">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eee9e2] px-4 py-4 sm:px-5"><div><h2 className="text-sm font-bold">All orders <span className="ml-1 font-normal text-[#8b8075]">{data.orders.length}</span></h2><p className="mt-1 text-xs text-[#8b8075]">Customer details, fulfillment, and status</p></div><SearchInput query={query} setQuery={setQuery} label="Search orders" /></div>
-              <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-[#fbfaf7] text-[10px] uppercase tracking-wider text-[#91867a]"><tr><th className="px-5 py-3 font-semibold">Order / date</th><th className="px-5 py-3 font-semibold">Customer</th><th className="px-5 py-3 font-semibold">Items</th><th className="px-5 py-3 font-semibold">Fulfillment</th><th className="px-5 py-3 font-semibold">Total</th><th className="px-5 py-3 font-semibold">Status</th></tr></thead><tbody>{filteredItems.map((order) => <tr key={order._id} className="border-t border-[#f0ece6] align-top"><td className="px-5 py-4"><p className="font-semibold">#{order._id.slice(-6).toUpperCase()}</p><p className="mt-1 text-[#81766b]">{dateLabel(order.createdAt)}</p></td><td className="px-5 py-4"><p className="font-semibold">{order.customer.name}</p><p className="mt-1 text-[#81766b]">{order.customer.email}</p><p className="mt-1 text-[#81766b]">{order.customer.phone}</p></td><td className="max-w-64 px-5 py-4">{order.items.map((item, index) => <p key={`${item.slug}-${index}`} className="mb-1">{item.quantity} × {item.name} <span className="text-[#81766b]">({item.size})</span></p>)}</td><td className="px-5 py-4 capitalize">{order.fulfillment}{order.address && <p className="mt-1 max-w-40 text-[#81766b]">{order.address}</p>}</td><td className="px-5 py-4 font-semibold">{peso(order.total)}</td><td className="px-5 py-4"><select aria-label={`Update order ${order._id} status`} value={order.status} onChange={(event) => changeOrderStatus(order, event.target.value)} className="rounded-md border border-[#ded6cc] bg-white px-2 py-2 text-xs capitalize outline-none focus:border-[#8b5a36]">{orderStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></td></tr>)}{!filteredItems.length && <EmptyRow colSpan="6" query={query} />}</tbody></table></div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eee9e2] px-4 py-4 sm:px-5"><div><h2 className="text-sm font-bold">Orders <span className="ml-1 font-normal text-[#8b8075]">{filteredItems.length} of {data.orders.length}</span></h2><p className="mt-1 text-xs text-[#8b8075]">Customer details, fulfillment, and status</p></div><SearchInput query={query} setQuery={setQuery} label="Search orders" /></div>
+              <div className="flex flex-wrap items-end gap-3 border-b border-[#eee9e2] bg-[#fbfaf7] px-4 py-3 sm:px-5">
+                <label className="grid gap-1 text-[10px] font-semibold text-[#81766b]">Status
+                  <select value={orderStatusFilter} onChange={(event) => setOrderStatusFilter(event.target.value)} className="min-h-9 min-w-36 rounded-md border border-[#ded6cc] bg-white px-2.5 text-xs text-[#28241f] outline-none focus:border-[#8b5a36]">
+                    <option value="all">All statuses</option>
+                    {orderStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-[10px] font-semibold text-[#81766b]">Fulfillment
+                  <select value={fulfillmentFilter} onChange={(event) => setFulfillmentFilter(event.target.value)} className="min-h-9 min-w-36 rounded-md border border-[#ded6cc] bg-white px-2.5 text-xs text-[#28241f] outline-none focus:border-[#8b5a36]">
+                    <option value="all">All types</option>
+                    <option value="pickup">Pickup</option>
+                    <option value="delivery">Delivery</option>
+                  </select>
+                </label>
+                <label className="grid gap-1 text-[10px] font-semibold text-[#81766b]">From
+                  <input type="date" value={orderStartDate} max={orderEndDate || undefined} onChange={(event) => setOrderStartDate(event.target.value)} className="min-h-9 rounded-md border border-[#ded6cc] bg-white px-2.5 text-xs text-[#28241f] outline-none focus:border-[#8b5a36]" />
+                </label>
+                <label className="grid gap-1 text-[10px] font-semibold text-[#81766b]">To
+                  <input type="date" value={orderEndDate} min={orderStartDate || undefined} onChange={(event) => setOrderEndDate(event.target.value)} className="min-h-9 rounded-md border border-[#ded6cc] bg-white px-2.5 text-xs text-[#28241f] outline-none focus:border-[#8b5a36]" />
+                </label>
+                {(orderStatusFilter !== 'all' || fulfillmentFilter !== 'all' || orderStartDate || orderEndDate || query) && (
+                  <button type="button" onClick={() => { setOrderStatusFilter('all'); setFulfillmentFilter('all'); setOrderStartDate(''); setOrderEndDate(''); setQuery('') }} className="min-h-9 px-2 text-xs font-semibold text-[#8b5a36] hover:underline">Clear filters</button>
+                )}
+              </div>
+              <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-[#fbfaf7] text-[10px] uppercase tracking-wider text-[#91867a]"><tr><th className="px-5 py-3 font-semibold">Order / date</th><th className="px-5 py-3 font-semibold">Customer</th><th className="px-5 py-3 font-semibold">Items</th><th className="px-5 py-3 font-semibold">Fulfillment</th><th className="px-5 py-3 font-semibold">Total</th><th className="px-5 py-3 font-semibold">Status</th></tr></thead><tbody>{filteredItems.map((order) => <tr key={order._id} className="border-t border-[#f0ece6] align-top"><td className="px-5 py-4"><p className="font-semibold">#{order._id.slice(-6).toUpperCase()}</p><p className="mt-1 text-[#81766b]">{dateLabel(order.createdAt)}</p></td><td className="px-5 py-4"><p className="font-semibold">{order.customer.name}</p><p className="mt-1 text-[#81766b]">{order.customer.email}</p><p className="mt-1 text-[#81766b]">{order.customer.phone}</p></td><td className="max-w-64 px-5 py-4">{order.items.map((item, index) => <p key={`${item.slug}-${index}`} className="mb-1">{item.quantity} × {item.name} <span className="text-[#81766b]">({item.size})</span></p>)}</td><td className="px-5 py-4 capitalize">{order.fulfillment}{order.address && <p className="mt-1 max-w-40 text-[#81766b]">{order.address}</p>}</td><td className="px-5 py-4 font-semibold">{peso(order.total)}</td><td className="px-5 py-4"><select aria-label={`Update order ${order._id} status`} value={order.status} onChange={(event) => changeOrderStatus(order, event.target.value)} className="rounded-md border border-[#ded6cc] bg-white px-2 py-2 text-xs capitalize outline-none focus:border-[#8b5a36]">{orderStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></td></tr>)}{!filteredItems.length && <EmptyRow colSpan="6" query={Boolean(query || orderStatusFilter !== 'all' || fulfillmentFilter !== 'all' || orderStartDate || orderEndDate)} />}</tbody></table></div>
             </section>
           ) : (
             <ResourceTable resource={activeSection} items={filteredItems} query={query} setQuery={setQuery} onEdit={(item) => { setError(''); setEditing({ resource: activeSection, item: formatResource(item, activeSection) }) }} onDelete={handleDelete} />
@@ -275,10 +350,44 @@ function ResourceTable({ resource, items, query, setQuery, onEdit, onDelete }) {
 
 function ResourceEditor({ editing, saving, onClose, onSubmit }) {
   const config = resourceConfig[editing.resource]
+  const [imageUrl, setImageUrl] = useState(editing.item?.image || '')
+  const [imagePreviewError, setImagePreviewError] = useState(false)
   return <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#21150e]/45 p-0 sm:items-center sm:p-5" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section role="dialog" aria-modal="true" aria-labelledby="editor-heading" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-lg bg-[#fffdfa] p-5 shadow-2xl sm:rounded-lg sm:p-7">
       <div className="mb-5 flex items-start justify-between gap-4"><div><p className="text-[10px] font-bold tracking-[0.18em] text-[#a06b3d]">STORE CONTENT</p><h2 id="editor-heading" className="mt-1 text-xl font-semibold">{editing.item ? 'Edit' : 'Add'} {config.singular}</h2></div><button type="button" onClick={onClose} aria-label="Close editor" className="grid h-8 w-8 place-items-center rounded border border-[#ded6cc] text-lg hover:bg-[#f7f3ed]">×</button></div>
-      <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">{config.fields.map((field) => <label key={field.name} className={`text-xs font-semibold ${field.type === 'textarea' || field.name === 'sizesText' ? 'sm:col-span-2' : ''}`}>{field.label}{field.type === 'textarea' ? <textarea name={field.name} defaultValue={editing.item?.[field.name] || ''} required={field.required} rows="3" className="mt-1.5 w-full rounded-md border border-[#ded6cc] bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#8b5a36]" /> : field.type === 'select' ? <select name={field.name} defaultValue={editing.item?.[field.name] || field.options[0]} required={field.required} className="mt-1.5 min-h-10 w-full rounded-md border border-[#ded6cc] bg-white px-3 text-sm font-normal outline-none focus:border-[#8b5a36]">{field.options.map((option) => <option key={option}>{option}</option>)}</select> : <input name={field.name} type={field.type || 'text'} defaultValue={editing.item?.[field.name] || ''} placeholder={field.placeholder} required={field.required} className="mt-1.5 min-h-10 w-full rounded-md border border-[#ded6cc] bg-white px-3 text-sm font-normal outline-none focus:border-[#8b5a36]" />}</label>)}
+      <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+        {config.fields.map((field) => (
+          <label key={field.name} className={`text-xs font-semibold ${field.type === 'textarea' || field.name === 'sizesText' || field.name === 'image' ? 'sm:col-span-2' : ''}`}>
+            {field.label}
+            {field.type === 'textarea' ? (
+              <textarea name={field.name} defaultValue={editing.item?.[field.name] || ''} required={field.required} rows="3" className="mt-1.5 w-full rounded-md border border-[#ded6cc] bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#8b5a36]" />
+            ) : field.type === 'select' ? (
+              <select name={field.name} defaultValue={editing.item?.[field.name] || field.options[0]} required={field.required} className="mt-1.5 min-h-10 w-full rounded-md border border-[#ded6cc] bg-white px-3 text-sm font-normal outline-none focus:border-[#8b5a36]">
+                {field.options.map((option) => <option key={option}>{option}</option>)}
+              </select>
+            ) : (
+              <input
+                name={field.name}
+                type={field.type || 'text'}
+                value={field.name === 'image' ? imageUrl : undefined}
+                defaultValue={field.name === 'image' ? undefined : editing.item?.[field.name] || ''}
+                onChange={field.name === 'image' ? (event) => { setImageUrl(event.target.value); setImagePreviewError(false) } : undefined}
+                placeholder={field.placeholder}
+                required={field.required}
+                className="mt-1.5 min-h-10 w-full rounded-md border border-[#ded6cc] bg-white px-3 text-sm font-normal outline-none focus:border-[#8b5a36]"
+              />
+            )}
+            {field.name === 'image' && (
+              <div className="mt-3 grid aspect-[16/7] w-full place-items-center overflow-hidden rounded-md border border-[#e5dfd6] bg-[#f7f3ed]">
+                {imageUrl && !imagePreviewError ? (
+                  <img key={imageUrl} src={imageUrl} alt="Image preview" onError={() => setImagePreviewError(true)} className="h-full w-full object-cover" />
+                ) : (
+                  <span className="text-xs font-normal text-[#81766b]">{imagePreviewError ? 'Image could not be loaded' : 'No image preview'}</span>
+                )}
+              </div>
+            )}
+          </label>
+        ))}
         <div className="mt-2 flex justify-end gap-2 border-t border-[#eee9e2] pt-4 sm:col-span-2"><button type="button" onClick={onClose} className="rounded-md border border-[#ded6cc] px-4 py-2.5 text-sm font-semibold hover:bg-[#f7f3ed]">Cancel</button><button type="submit" disabled={saving} className="rounded-md bg-[#392619] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#563a25] disabled:opacity-60">{saving ? 'Saving…' : 'Save changes'}</button></div>
       </form>
     </section>

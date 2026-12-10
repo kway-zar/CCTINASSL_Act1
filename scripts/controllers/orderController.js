@@ -1,12 +1,13 @@
 import Product from '../models/products.js';
 import Order from '../models/orders.js';
+import Cart from '../models/carts.js';
 
 const isNonEmptyString = (value, maxLength) => (
   typeof value === 'string' && value.trim().length > 0 && value.trim().length <= maxLength
 );
 
 export async function createOrder(req, res) {
-  const { customer, fulfillment, address = '', items } = req.body ?? {};
+  const { customer, fulfillment, address = '' } = req.body ?? {};
 
   if (
     !customer ||
@@ -19,29 +20,18 @@ export async function createOrder(req, res) {
     customer.phone.trim().length < 7 ||
     !['pickup', 'delivery'].includes(fulfillment) ||
     (fulfillment === 'delivery' && !isNonEmptyString(address, 500)) ||
-    (address !== '' && !isNonEmptyString(address, 500)) ||
-    !Array.isArray(items) ||
-    items.length === 0 ||
-    items.length > 50
+    (address !== '' && !isNonEmptyString(address, 500))
   ) {
     return res.status(400).json({ message: 'Please provide valid customer, fulfillment, and order details.' });
   }
 
-  const validItems = items.every((item) => (
-    item &&
-    typeof item === 'object' &&
-    isNonEmptyString(item.slug, 100) &&
-    isNonEmptyString(item.size, 50) &&
-    Number.isInteger(item.quantity) &&
-    item.quantity >= 1 &&
-    item.quantity <= 99
-  ));
-
-  if (!validItems) {
-    return res.status(400).json({ message: 'One or more order items are invalid.' });
-  }
-
   try {
+    const cart = await Cart.findOne({ sessionId: req.customerSessionId }).lean();
+    const items = cart?.items ?? [];
+    if (items.length === 0 || items.length > 50) {
+      return res.status(400).json({ message: 'Your cart is empty or contains too many items.' });
+    }
+
     const products = await Product.find({
       slug: { $in: [...new Set(items.map((item) => item.slug.trim()))] },
     });
@@ -67,6 +57,7 @@ export async function createOrder(req, res) {
     }
 
     const order = await Order.create({
+      sessionId: req.customerSessionId,
       customer: {
         name: customer.name.trim(),
         email: customer.email.trim(),
@@ -78,10 +69,20 @@ export async function createOrder(req, res) {
       total: orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
     });
 
+    await Cart.deleteOne({ sessionId: req.customerSessionId });
     return res.status(201).json(order);
   } catch (error) {
     console.error('Failed to create order:', error.message);
     return res.status(500).json({ message: 'Unable to save the order. Please try again.' });
+  }
+}
+
+export async function getCustomerOrders(req, res, next) {
+  try {
+    const orders = await Order.find({ sessionId: req.customerSessionId }).sort({ createdAt: -1 });
+    return res.json(orders);
+  } catch (error) {
+    return next(error);
   }
 }
 
