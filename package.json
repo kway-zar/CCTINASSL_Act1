@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "server": "node scripts/server.js",
+    "server": "node --env-file-if-exists=.env scripts/server.js",
     "build": "vite build",
     "lint": "eslint .",
     "db:seed": "node scripts/setup-mongodb.js",

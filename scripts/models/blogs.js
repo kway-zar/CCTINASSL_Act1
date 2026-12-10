@@ -5,6 +5,7 @@ const blogSchema = new mongoose.Schema({
   category: { type: String, required: true, trim: true },
   title: { type: String, required: true, trim: true },
   excerpt: { type: String, required: true, trim: true },
+  image: { type: String, trim: true, default: '' },
   author: { type: String, required: true, trim: true },
   date: { type: String, required: true, trim: true },
   readTime: { type: String, required: true, trim: true },

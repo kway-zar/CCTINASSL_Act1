@@ -1,4 +1,15 @@
-function BlogPhotoPlaceholder({ label, featured = false }) {
+function BlogPhotoPlaceholder({ label, image, featured = false }) {
+  if (image) {
+    return (
+      <img
+        src={image}
+        alt={label}
+        loading="lazy"
+        className={`w-full rounded-xl object-cover ${featured ? 'aspect-[16/8] min-h-44' : 'aspect-[4/3]'}`}
+      />
+    )
+  }
+
   return (
     <div
       role="img"

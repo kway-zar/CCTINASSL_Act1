@@ -66,7 +66,7 @@ function BlogShowcase() {
 
         {featuredArticle && (
           <section className="mb-10 grid items-center gap-6 rounded-2xl border border-[#eee5db] bg-white p-4 shadow-sm sm:p-6 md:grid-cols-2" aria-labelledby="featured-story">
-            <BlogPhotoPlaceholder label="featured coffee story" featured />
+            <BlogPhotoPlaceholder label={featuredArticle.title} image={featuredArticle.image} featured />
             <div className="text-left">
               <p className="text-xs font-bold tracking-[0.15em] text-[#9b5b28]">FEATURED STORY · {featuredArticle.category.toUpperCase()}</p>
               <h2 id="featured-story" className="mt-3 text-2xl font-bold leading-tight text-[#392316] sm:text-3xl">{featuredArticle.title}</h2>
@@ -124,7 +124,7 @@ function BlogShowcase() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {visibleArticles.map((article) => (
                 <article key={article.id} className="rounded-xl border border-[#eee5db] bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-4">
-                  <BlogPhotoPlaceholder label={article.title} />
+                  <BlogPhotoPlaceholder label={article.title} image={article.image} />
                   <p className="mt-4 text-[10px] font-bold tracking-[0.12em] text-[#9b5b28]">{article.category.toUpperCase()}</p>
                   <h3 className="mt-2 text-base font-bold leading-6 text-[#392316]">{article.title}</h3>
                   <p className="mt-2 text-sm leading-6 text-[#77685c]">{article.excerpt}</p>

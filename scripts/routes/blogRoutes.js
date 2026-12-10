@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireAdmin } from '../middleware/adminAuth.js';
 import {
   createBlogArticle,
   getBlogArticles,
@@ -10,9 +11,9 @@ const router = express.Router();
 
 router.route('/blogs')
   .get(getBlogArticles)
-  .post(createBlogArticle);
+  .post(requireAdmin, createBlogArticle);
 router.route('/blogs/:id')
-  .put(updateBlogArticle)
-  .delete(removeBlogArticle);
+  .put(requireAdmin, updateBlogArticle)
+  .delete(requireAdmin, removeBlogArticle);
 
 export default router;

@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireAdmin } from '../middleware/adminAuth.js';
 import {
   createTeamMember,
   getTeamMembers,
@@ -10,9 +11,9 @@ const router = express.Router();
 
 router.route('/team')
   .get(getTeamMembers)
-  .post(createTeamMember);
+  .post(requireAdmin, createTeamMember);
 router.route('/team/:id')
-  .put(updateTeamMember)
-  .delete(removeTeamMember);
+  .put(requireAdmin, updateTeamMember)
+  .delete(requireAdmin, removeTeamMember);
 
 export default router;
